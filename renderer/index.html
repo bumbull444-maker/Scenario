@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Кадр — студия сценариев</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">▣</span><span>Кадр</span></div>
+      <input id="script-title" class="title-input" placeholder="Название сценария" autocomplete="off" />
+      <div id="header-stats" class="header-stats"></div>
+      <div class="topbar-actions">
+        <button id="btn-teleprompter" class="btn" title="Режим записи (Ctrl+P)">◉ Суфлёр</button>
+        <button id="btn-overview" class="btn" title="Обзор библиотеки">▦ Обзор</button>
+        <button id="btn-update" class="btn icon" title="Проверить обновления">⟳</button>
+        <button id="btn-export" class="btn" title="Экспорт и импорт (Ctrl+E)">Экспорт</button>
+        <button id="btn-sync" class="btn sync-btn" title="Настройки синхронизации">
+          <span id="sync-dot" class="dot"></span><span id="sync-label">Синхронизация</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <button id="btn-new-script" class="btn primary">+ Новый</button>
+          <button id="btn-templates" class="btn icon" title="Создать из шаблона">▤</button>
+          <button id="btn-search" class="btn icon" title="Поиск (Ctrl+K)">⌕</button>
+        </div>
+        <input id="script-search" class="search" placeholder="Поиск по названию и тегам…" autocomplete="off" />
+        <div id="script-list" class="script-list"></div>
+        <div id="sidebar-sync" class="sidebar-foot"></div>
+      </aside>
+
+      <main class="main" id="main">
+        <div id="script-meta" class="meta-bar"></div>
+        <div id="timeline" class="timeline"></div>
+        <div id="warnings" class="warnings"></div>
+        <div id="checklist-bar" class="checklist-bar"></div>
+        <div id="replace-slot"></div>
+        <div id="scenes" class="scenes"></div>
+        <div class="add-scene-row">
+          <button id="btn-add-scene" class="btn primary">+ Добавить сцену</button>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="teleprompter" class="teleprompter hidden"></div>
+  <div id="toast-root" class="toast-root"></div>
+
+  <script src="../sync-core.js"></script>
+  <script src="core.js"></script>
+  <script src="crypto.js"></script>
+  <script src="sync.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

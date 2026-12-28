@@ -1,0 +1,7 @@
+node_modules/
+sync-data/
+kadr-presence/
+kadr-library.json
+kadr-encrypted.json
+kadr-update.json
+*.log
