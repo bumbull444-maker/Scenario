@@ -2225,7 +2225,7 @@
     if (updateManifest && window.kadrAPI && window.kadrAPI.updateCheck) {
       try {
         const info = await window.kadrAPI.updateCheck(updateManifest);
-        results.push(check('проверка обновлений', info.available && info.version === '99.0.0' && info.current === '1.1.0',
+        results.push(check('проверка обновлений', info.available && info.version === '99.0.0' && info.current === window.kadrAPI.appVersion,
           info.version + ' vs ' + info.current));
       } catch (err) {
         results.push(check('проверка обновлений', false, err.message));

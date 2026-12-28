@@ -1,6 +1,6 @@
 {
   "name": "kadr-script-studio",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Студия сценариев для коротких видео с синхронизацией между компьютерами",
   "main": "main.js",
   "scripts": {
