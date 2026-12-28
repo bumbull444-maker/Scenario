@@ -3,6 +3,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const http = require('http');
+const crypto = require('crypto');
 const { createSyncServer } = require('./server');
 const updater = require('./updater');
 const APP_VERSION = updater.APP_VERSION;
@@ -22,6 +24,98 @@ let lastState = null;
 let smokeServer = null;
 let smokeUpdateManifest = null;
 let smokeUpdateDir = null;
+
+const REMOTE_PORT = 8790;
+const REMOTE_ACTIONS = ['next', 'prev', 'play', 'pause', 'reset'];
+let remoteServer = null;
+let remoteToken = '';
+let remoteState = { title: '', scenes: [], current: 0, playing: false };
+
+function lanAddress() {
+  const nets = os.networkInterfaces();
+  for (const list of Object.values(nets)) {
+    for (const net of list || []) {
+      if (net.family === 'IPv4' && !net.internal) return net.address;
+    }
+  }
+  return '127.0.0.1';
+}
+
+function remoteRequest(req, res) {
+  const url = new URL(req.url, 'http://localhost');
+  const token = url.searchParams.get('t') || req.headers['x-remote-token'];
+  if (token !== remoteToken) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Нужна ссылка с токеном из приложения «Кадр»');
+    return;
+  }
+  if (url.pathname === '/' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(fs.readFileSync(path.join(__dirname, 'remote', 'index.html'), 'utf8'));
+    return;
+  }
+  if (url.pathname === '/api/state' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(remoteState));
+    return;
+  }
+  if (url.pathname === '/api/cmd' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; if (body.length > 1024) req.destroy(); });
+    req.on('end', () => {
+      let action = '';
+      try { action = JSON.parse(body).action; } catch (_) {}
+      if (!REMOTE_ACTIONS.includes(action)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Неизвестная команда' }));
+        return;
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('remote:cmd', action);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    return;
+  }
+  res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('Не найдено');
+}
+
+function startRemote() {
+  if (remoteServer) {
+    return Promise.resolve(remoteInfo());
+  }
+  remoteToken = crypto.randomBytes(9).toString('base64url');
+  remoteServer = http.createServer(remoteRequest);
+  return new Promise((resolve, reject) => {
+    const onError = (err) => {
+      remoteServer.removeListener('error', onError);
+      if (err.code === 'EADDRINUSE') {
+        remoteServer.listen(0, '0.0.0.0');
+      } else {
+        reject(err);
+      }
+    };
+    remoteServer.on('error', onError);
+    remoteServer.on('listening', () => resolve(remoteInfo()));
+    remoteServer.listen(REMOTE_PORT, '0.0.0.0');
+  });
+}
+
+function remoteInfo() {
+  const port = remoteServer.address().port;
+  return {
+    url: 'http://' + lanAddress() + ':' + port + '/?t=' + remoteToken,
+    localUrl: 'http://127.0.0.1:' + port + '/?t=' + remoteToken
+  };
+}
+
+function stopRemote() {
+  if (remoteServer) remoteServer.close();
+  remoteServer = null;
+  remoteToken = '';
+  remoteState = { title: '', scenes: [], current: 0, playing: false };
+  return { ok: true };
+}
 
 function writeJsonAtomic(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -67,6 +161,9 @@ function createWindow(query) {
         await mainWindow.webContents.executeJavaScript(
           'new Promise((resolve) => { const check = () => window.__KADR_READY__ ? resolve(true) : setTimeout(check, 30); check(); })'
         );
+        if (process.argv.includes('--light')) {
+          await mainWindow.webContents.executeJavaScript("window.__KADR_APP__.setTheme('light')");
+        }
         await new Promise((r) => setTimeout(r, 300));
         const target = screenshotArg.startsWith('--') ? path.join(__dirname, 'screenshot.png') : path.resolve(screenshotArg);
         fs.writeFileSync(target, (await mainWindow.webContents.capturePage()).toPNG());
@@ -158,6 +255,7 @@ function buildMenu() {
       submenu: [
         { label: 'Суфлёр', accelerator: 'CmdOrCtrl+P', click: () => sendAction('view:teleprompter') },
         { label: 'Поиск по сценариям', accelerator: 'CmdOrCtrl+K', click: () => sendAction('app:search') },
+        { label: 'Светлая / тёмная тема', accelerator: 'CmdOrCtrl+Shift+T', click: () => sendAction('view:theme') },
         { type: 'separator' },
         { role: 'togglefullscreen', label: 'Полный экран' },
         { role: 'resetZoom', label: 'Масштаб 100%' },
@@ -284,6 +382,17 @@ ipcMain.handle('kadr:importFile', async () => {
 
 ipcMain.handle('kadr:quit', () => { app.quit(); return { ok: true }; });
 
+ipcMain.handle('kadr:remoteStart', () => startRemote());
+ipcMain.handle('kadr:remoteStop', () => stopRemote());
+ipcMain.on('kadr:remoteState', (_event, state) => {
+  remoteState = {
+    title: String(state.title || ''),
+    current: Number(state.current) || 0,
+    playing: Boolean(state.playing),
+    scenes: Array.isArray(state.scenes) ? state.scenes.slice(0, 200) : []
+  };
+});
+
 ipcMain.handle('kadr:updateCheck', async (_event, source) => updater.checkForUpdate(source));
 ipcMain.handle('kadr:updateFromZip', async (_event, zipPath) => updater.prepareZip(zipPath));
 ipcMain.handle('kadr:updatePrepareUrl', async (_event, info) => updater.prepareFromUrl(info));
@@ -341,6 +450,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => {
+  stopRemote();
   if (lastState && !isSmokeTest && !isScreenshot) {
     try { writeJsonAtomic(stateFile(), lastState); } catch (err) { console.error(err); }
   }

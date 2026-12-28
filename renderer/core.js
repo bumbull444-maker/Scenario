@@ -10,6 +10,12 @@
   const SHOT_TYPES = ['Общий', 'Средний', 'Крупный', 'Деталь', 'Экран', 'Графика'];
   const SYNC_FILE = 'kadr-library.json';
   const WORDS_PER_SEC = 2.5; // ~150 слов/мин — комфортный темп закадровой речи
+  let wordsPerSec = WORDS_PER_SEC;
+
+  function setPace(value) {
+    const n = Number(value);
+    wordsPerSec = n >= 0.5 && n <= 6 ? n : WORDS_PER_SEC;
+  }
 
   function uid(prefix) { return window.KadrSync.uid(prefix); }
   function clone(obj) { return window.KadrSync.clone(obj); }
@@ -25,6 +31,11 @@
       visual: '',
       voiceover: '',
       dialogue: '',
+      cast: [],
+      lines: [],
+      location: '',
+      props: '',
+      translation: '',
       textOnScreen: '',
       sfx: '',
       music: '',
@@ -50,6 +61,13 @@
       tags: '',
       pubDate: '',
       notes: '',
+      characters: [],
+      hooks: [],
+      metrics: [],
+      shootDate: '',
+      shootTime: '',
+      shootNotes: '',
+      translationLang: '',
       scenes: [makeScene({ title: 'Хук', duration: 3 })],
       rev: 1,
       updatedAt: now(),
@@ -165,21 +183,27 @@
   }
 
   function speakSeconds(text) {
-    return Math.round((words(text) / WORDS_PER_SEC) * 10) / 10;
+    return Math.round((words(text) / wordsPerSec) * 10) / 10;
+  }
+
+  // Все реплики сцены одной строкой: свободный текст и реплики по персонажам.
+  function dialogueOf(scene) {
+    return [scene.dialogue].concat((scene.lines || []).map((l) => l.text))
+      .filter(Boolean).join(' ').trim();
   }
 
   function scriptStats(script) {
     const scenes = sceneTimings(script);
     const duration = totalDuration(script);
     const target = Math.max(1, Number(script.targetDuration) || 30);
-    const textWords = scenes.reduce((sum, t) => sum + words(t.scene.voiceover) + words(t.scene.dialogue), 0);
-    const readTime = Math.round((textWords / WORDS_PER_SEC) * 10) / 10;
+    const textWords = scenes.reduce((sum, t) => sum + words(t.scene.voiceover) + words(dialogueOf(t.scene)), 0);
+    const readTime = Math.round((textWords / wordsPerSec) * 10) / 10;
     const warnings = [];
 
     if (duration > target + 1) warnings.push('Хронометраж ' + duration + ' с больше цели ' + target + ' с');
     if (duration < target * 0.7) warnings.push('Хронометраж ' + duration + ' с короче цели ' + target + ' с');
     scenes.forEach((t) => {
-      const need = speakSeconds(t.scene.voiceover) + speakSeconds(t.scene.dialogue);
+      const need = speakSeconds(t.scene.voiceover) + speakSeconds(dialogueOf(t.scene));
       if (need > Number(t.scene.duration || 0) + 0.5) {
         warnings.push('Сцена ' + (t.index + 1) + ': текста примерно на ' + need + ' с, отведено ' + t.scene.duration + ' с');
       }
@@ -200,6 +224,35 @@
     };
   }
 
+  const CHARACTER_ROLES = ['Ведущий', 'Герой', 'Гость', 'Эксперт', 'Голос за кадром', 'Статист', 'Ребёнок', 'Другое'];
+
+  function characterList(script) {
+    return Array.isArray(script && script.characters) ? script.characters : [];
+  }
+
+  function castNames(script, scene) {
+    const list = characterList(script);
+    return ((scene && scene.cast) || [])
+      .map((id) => list.find((c) => c.id === id))
+      .filter(Boolean)
+      .map((c) => c.name || 'Без имени');
+  }
+
+  function characterLabel(c) {
+    return (c.name || 'Без имени') + (c.role ? ' — ' + c.role : '');
+  }
+
+  function replicasText(script, scene) {
+    const list = characterList(script);
+    const parts = [];
+    if (scene.dialogue) parts.push(scene.dialogue);
+    (scene.lines || []).forEach((l) => {
+      const c = list.find((x) => x.id === l.cid);
+      parts.push((c ? (c.name || 'Без имени') : 'Реплика') + ': ' + l.text);
+    });
+    return parts.join(' · ');
+  }
+
   function toMarkdown(script) {
     const stats = scriptStats(script);
     const lines = [
@@ -211,16 +264,24 @@
       script.tags ? '- Теги: ' + script.tags : '',
       script.notes ? '- Заметки: ' + script.notes : '',
       ''
-    ].filter((x) => x !== '').concat(['---', '']);
+    ].filter((x) => x !== '');
+    if (characterList(script).length) {
+      lines.push('## Персонажи', '');
+      characterList(script).forEach((c) => lines.push('- ' + characterLabel(c) + (c.description ? ' — ' + c.description : '')));
+      lines.push('');
+    }
+    lines.push('---', '');
 
     stats.timings.forEach((t) => {
       const sc = t.scene;
       lines.push('## ' + (t.index + 1) + '. ' + (sc.title || 'Сцена') + ' · ' + timecode(t.start) + '–' + timecode(t.end) + ' (' + sc.duration + ' с)');
       lines.push('');
+      if (castNames(script, sc).length) lines.push('**В кадре:** ' + castNames(script, sc).join(', '));
       if (sc.shotType) lines.push('**План:** ' + sc.shotType);
       if (sc.visual) lines.push('**Визуал:** ' + sc.visual);
       if (sc.voiceover) lines.push('**Закадровый текст:** ' + sc.voiceover);
-      if (sc.dialogue) lines.push('**Реплики:** ' + sc.dialogue);
+      if (dialogueOf(sc)) lines.push('**Реплики:** ' + replicasText(script, sc));
+      if (sc.translation) lines.push('**Перевод' + (script.translationLang ? ' (' + script.translationLang + ')' : '') + ':** ' + sc.translation);
       if (sc.textOnScreen) lines.push('**Текст на экране:** ' + sc.textOnScreen);
       if (sc.sfx) lines.push('**Звук:** ' + sc.sfx);
       if (sc.music || sc.bpm || sc.transition || sc.mixNotes) {
@@ -239,7 +300,7 @@
     stats.timings.forEach((t) => {
       lines.push('[' + timecode(t.start) + '–' + timecode(t.end) + '] ' + (t.scene.title || 'Сцена'));
       if (t.scene.voiceover) lines.push(t.scene.voiceover);
-      if (t.scene.dialogue) lines.push('Реплики: ' + t.scene.dialogue);
+      if (dialogueOf(t.scene)) lines.push('Реплики: ' + replicasText(script, t.scene));
       lines.push('');
     });
     return lines.join('\n').trim() + '\n';
@@ -271,7 +332,7 @@
   function buildSubtitleCues(script) {
     const cues = [];
     sceneTimings(script).forEach((t) => {
-      const text = [t.scene.voiceover, t.scene.dialogue].filter(Boolean).join(' ').trim();
+      const text = [t.scene.voiceover, dialogueOf(t.scene)].filter(Boolean).join(' ').trim();
       if (!text) return;
       const parts = splitCues(text, 42);
       const weights = parts.map((p) => Math.max(1, words(p)));
@@ -342,13 +403,13 @@
 
   function suggestDuration(text) {
     const w = words(text);
-    return w ? Math.max(2, Math.ceil((w / WORDS_PER_SEC) * 1.15)) : null;
+    return w ? Math.max(2, Math.ceil((w / wordsPerSec) * 1.15)) : null;
   }
 
   function fitDurations(script) {
     let changed = 0;
     (script.scenes || []).forEach((sc) => {
-      const d = suggestDuration([sc.voiceover, sc.dialogue].filter(Boolean).join(' '));
+      const d = suggestDuration([sc.voiceover, dialogueOf(sc)].filter(Boolean).join(' '));
       if (d && d !== Number(sc.duration)) {
         sc.duration = d;
         sc.rev = (sc.rev || 0) + 1;
@@ -371,7 +432,8 @@
       { label: 'Хронометраж близок к цели', ok: Math.abs(st.duration - st.target) <= Math.max(3, st.target * 0.25), hint: st.duration + ' с из ' + st.target + ' с' },
       { label: 'Есть текст на экране', ok: scenes.some((s) => (s.textOnScreen || '').trim()), hint: 'Титры держат внимание без звука' },
       { label: 'Есть финал / призыв', ok: scenes.length > 1 && Boolean((last.voiceover || '').trim() || (last.textOnScreen || '').trim()), hint: 'Завершите ролик действием' },
-      { label: 'Нет пустых сцен', ok: scenes.every((s) => (s.visual || s.voiceover || s.textOnScreen || s.dialogue || '').trim()), hint: 'Заполните визуал или текст' }
+      { label: 'Нет пустых сцен', ok: scenes.every((s) => (s.visual || s.voiceover || s.textOnScreen || dialogueOf(s) || '').trim()), hint: 'Заполните визуал или текст' },
+      { label: 'Текст прошёл проверку', ok: KDR.checkText(script).length === 0, hint: 'Реклама, обещания, капс — см. «Проверка текста»' }
     ];
     return { items, passed: items.filter((i) => i.ok).length, total: items.length };
   }
@@ -380,9 +442,13 @@
     const st = scriptStats(script);
     const lines = ['ТЕХНИЧЕСКИЙ ЛИСТ · ' + (script.title || 'Без названия'),
       'Формат: ' + (FORMATS[script.format] || script.format) + ' | Итого: ' + st.duration + ' с | Слов: ' + st.words, ''];
+    if (characterList(script).length) {
+      lines.push('Персонажи: ' + characterList(script).map(characterLabel).join('; '), '');
+    }
     st.timings.forEach((t) => {
       const sc = t.scene;
       lines.push((t.index + 1) + '. ' + KDR.timecode(t.start) + '–' + KDR.timecode(t.end) + ' (' + sc.duration + ' с) · ' + (sc.title || 'Сцена'));
+      if (castNames(script, sc).length) lines.push('   В кадре: ' + castNames(script, sc).join(', '));
       lines.push('   План: ' + (sc.shotType || '—') + ' | Музыка: ' + (sc.music || '—') + (sc.bpm ? ' (' + sc.bpm + ' BPM)' : ''));
       lines.push('   Переход: ' + (sc.transition || '—') + ' | Звук: ' + (sc.sfx || '—'));
       if (sc.mixNotes) lines.push('   Сведение: ' + sc.mixNotes);
@@ -562,6 +628,13 @@
   KDR.speakSeconds = speakSeconds;
   KDR.scriptStats = scriptStats;
   KDR.toMarkdown = toMarkdown;
+  KDR.CHARACTER_ROLES = CHARACTER_ROLES;
+  KDR.setPace = setPace;
+  KDR.dialogueOf = dialogueOf;
+  KDR.replicasText = replicasText;
+  KDR.characterList = characterList;
+  KDR.castNames = castNames;
+  KDR.characterLabel = characterLabel;
   KDR.toPlainText = toPlainText;
   KDR.stamp = stamp;
   KDR.buildSubtitleCues = buildSubtitleCues;

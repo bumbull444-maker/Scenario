@@ -1,0 +1,28 @@
+appId: ru.kadr.studio
+productName: Кадр
+electronVersion: 35.7.5
+copyright: Copyright © 2026
+directories:
+  output: dist
+files:
+  - "**/*"
+  - "!dist/**"
+  - "!sync-data/**"
+  - "!node_modules/**"
+  - "!*.log"
+extraResources: []
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: icon.ico
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Кадр
+  installerIcon: icon.ico
+  uninstallerIcon: icon.ico
+  artifactName: kadr-setup-${version}.${ext}

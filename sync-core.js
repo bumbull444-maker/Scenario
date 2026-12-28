@@ -12,8 +12,14 @@
   'use strict';
 
   const VERSION = 1;
-  const SCRIPT_FIELDS = ['title', 'format', 'targetDuration', 'status', 'tags', 'pubDate', 'notes', 'deleted'];
-  const SCENE_FIELDS = ['title', 'duration', 'shotType', 'visual', 'voiceover', 'dialogue', 'textOnScreen', 'sfx', 'music', 'bpm', 'transition', 'mixNotes', 'image', 'notes', 'deleted'];
+  const SCRIPT_FIELDS = ['title', 'format', 'targetDuration', 'status', 'tags', 'pubDate', 'notes', 'characters', 'hooks', 'metrics', 'shootDate', 'shootTime', 'shootNotes', 'translationLang', 'deleted'];
+  const SCENE_FIELDS = ['title', 'duration', 'shotType', 'visual', 'voiceover', 'dialogue', 'lines', 'cast', 'location', 'props', 'translation', 'textOnScreen', 'sfx', 'music', 'bpm', 'transition', 'mixNotes', 'image', 'notes', 'deleted'];
+  const LIST_FIELDS = ['characters', 'hooks', 'metrics', 'cast', 'lines'];
+
+  function fieldOr(value, field) {
+    if (value === undefined || value === '') return LIST_FIELDS.includes(field) ? [] : (value === undefined ? '' : value);
+    return value;
+  }
 
   function uid(prefix) {
     const rnd = (typeof crypto !== 'undefined' && crypto.randomUUID)
@@ -45,14 +51,14 @@
   function sceneSignature(scene) {
     if (!scene) return null;
     const s = {};
-    SCENE_FIELDS.forEach((k) => { s[k] = scene[k] === undefined ? '' : scene[k]; });
+    SCENE_FIELDS.forEach((k) => { s[k] = fieldOr(scene[k], k); });
     return canonical(s);
   }
 
   function scriptSignature(script) {
     if (!script) return null;
     const s = {};
-    SCRIPT_FIELDS.forEach((k) => { s[k] = script[k] === undefined ? '' : script[k]; });
+    SCRIPT_FIELDS.forEach((k) => { s[k] = fieldOr(script[k], k); });
     s.scenes = (script.scenes || []).map(sceneSignature);
     return canonical(s);
   }
@@ -62,9 +68,9 @@
   }
 
   function mergeField(field, lVal, rVal, bVal) {
-    const L = lVal === undefined ? '' : lVal;
-    const R = rVal === undefined ? '' : rVal;
-    const B = bVal === undefined ? '' : bVal;
+    const L = fieldOr(lVal, field);
+    const R = fieldOr(rVal, field);
+    const B = fieldOr(bVal, field);
     if (equal(L, R)) return { value: clone(L), conflict: false };
     if (equal(L, B)) return { value: clone(R), conflict: false };
     if (equal(R, B)) return { value: clone(L), conflict: false };

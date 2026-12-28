@@ -20,6 +20,10 @@ contextBridge.exposeInMainWorld('kadrAPI', {
   updatePrepareUrl: (info) => ipcRenderer.invoke('kadr:updatePrepareUrl', info),
   updateInstall: (prepared) => ipcRenderer.invoke('kadr:updateInstall', prepared),
   updateDiscard: (tempDir) => ipcRenderer.invoke('kadr:updateDiscard', tempDir),
+  remoteStart: () => ipcRenderer.invoke('kadr:remoteStart'),
+  remoteStop: () => ipcRenderer.invoke('kadr:remoteStop'),
+  remoteState: (state) => ipcRenderer.send('kadr:remoteState', state),
+  onRemoteCommand: (callback) => ipcRenderer.on('remote:cmd', (_event, action) => callback(action)),
   onMenuAction: (callback) => {
     const handler = (_event, action) => callback(action);
     ipcRenderer.on('menu:action', handler);

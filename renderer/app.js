@@ -11,6 +11,9 @@
   let presenceDevices = [];
   let presenceAt = 0;
   let updatePrepared = null;
+  let exportPlatform = 'tiktok';
+  let remoteInfo = null;
+  let calendarView = null;
   const tele = { open: false, playing: false, elapsed: 0, font: 34, timer: null, current: 0 };
 
   function esc(s) {
@@ -114,10 +117,20 @@
       '<div class="meta-field">Статус <select data-meta="status">' +
         KDR.STATUSES.map((x) => '<option' + (script.status === x ? ' selected' : '') + '>' + esc(x) + '</option>').join('') +
       '</select></div>' +
+      '<div class="meta-field">Язык перевода <input type="text" data-meta="translationLang" placeholder="EN" value="' + esc(script.translationLang || '') + '" /></div>' +
       '<div class="meta-sep"></div>' +
       '<div class="meta-field">Теги <input type="text" data-meta="tags" placeholder="хуки, съёмка…" value="' + esc(script.tags) + '" /></div>' +
       '<div class="meta-field">Публикация <input type="date" data-meta="pubDate" value="' + esc(script.pubDate || '') + '" /></div>' +
-      '<div class="meta-note"><div class="meta-field" style="width:100%">Заметки <input type="text" data-meta="notes" placeholder="Общие заметки к сценарию…" value="' + esc(script.notes) + '" /></div></div>';
+      '<div class="meta-note"><div class="meta-field" style="width:100%">Заметки <input type="text" data-meta="notes" placeholder="Общие заметки к сценарию…" value="' + esc(script.notes) + '" /></div></div>' +
+      '<div class="meta-note cast-bar"><span class="cast-title">Персонажи</span>' +
+        (KDR.characterList(script).length
+          ? KDR.characterList(script).map((c) => '<span class="chip cast-chip" title="' + esc(c.description || '') + '">' +
+              '<b>' + esc(c.name || 'Без имени') + '</b>' + (c.role ? ' · ' + esc(c.role) : '') + '</span>').join('')
+          : '<span class="hint">Пока никого — добавьте героев, ведущих и голос за кадром</span>') +
+        '<button class="btn small" id="btn-characters">Персонажи…</button></div>' +
+      '<div class="meta-note tools-bar"><span class="cast-title">Инструменты</span>' +
+        [['hooks', '✎ Хуки'], ['shoot', '🎬 Съёмка'], ['pace', '⏱ Замер темпа'], ['check', '✓ Проверка текста'], ['metrics', '📈 Метрики'], ['calendar', '📅 Календарь']]
+          .map((t) => '<button class="btn small" data-tool="' + t[0] + '">' + t[1] + '</button>').join('') + '</div>';
     renderWarnings();
   }
 
@@ -145,11 +158,14 @@
       '<div class="tl-track" style="max-width:' + width + 'px">' +
         stats.timings.map((t) => {
           const w = Math.max(18, Math.round(t.scene.duration * pxPerSec));
-          const need = KDR.speakSeconds(t.scene.voiceover) + KDR.speakSeconds(t.scene.dialogue);
+          const need = KDR.speakSeconds(t.scene.voiceover) + KDR.speakSeconds(KDR.dialogueOf(t.scene));
+          const bi = KDR.beatInfo(t.scene.bpm);
+          const ticks = bi ? Array.from({ length: Math.floor(t.scene.duration / bi.beat) }, (_, k) =>
+            '<i class="tl-beat' + ((k + 1) % 4 === 0 ? ' bar' : '') + '" style="left:' + Math.round((k + 1) * bi.beat * pxPerSec) + 'px"></i>').join('') : '';
           const cls = (t.index === 0 ? ' hook' : '') + (need > t.scene.duration + 0.5 ? ' overload' : '');
           return '<div class="tl-seg' + cls + '" data-tl-scene="' + esc(t.scene.id) + '" style="width:' + w + 'px" title="' +
             esc((t.index + 1) + '. ' + (t.scene.title || 'Сцена') + ' · ' + t.scene.duration + ' с · ' + KDR.timecode(t.start) + '–' + KDR.timecode(t.end)) + '">' +
-            '<span class="tl-num">' + (t.index + 1) + ' · ' + t.scene.duration + 'с</span>' +
+            ticks + '<span class="tl-num">' + (t.index + 1) + ' · ' + t.scene.duration + 'с</span>' +
             '<span class="tl-lbl">' + esc(t.scene.title || 'Сцена') + '</span>' +
             '<span class="tl-resize" data-tl-resize="' + esc(t.scene.id) + '" title="Изменить длительность"></span></div>';
         }).join('') +
@@ -301,19 +317,46 @@
   function sceneHtml(t) {
     const sc = t.scene;
     const voiceWords = KDR.words(sc.voiceover);
-    const read = KDR.speakSeconds(sc.voiceover) + KDR.speakSeconds(sc.dialogue);
+    const read = KDR.speakSeconds(sc.voiceover) + KDR.speakSeconds(KDR.dialogueOf(sc));
+    const chars = KDR.characterList(KDR.Store.activeScript());
+    const castRow = '<div class="cast-row"><span class="cast-label">В кадре:</span>' +
+      (chars.length
+        ? chars.map((c) => '<button class="cast-toggle' + ((sc.cast || []).includes(c.id) ? ' on' : '') + '" data-cast="' + esc(c.id) +
+            '" title="' + esc(KDR.characterLabel(c)) + '">' + esc(c.name || 'Без имени') + '</button>').join('')
+        : '<span class="hint">персонажей нет — добавьте их кнопкой «Персонажи…» вверху</span>') +
+      '</div>';
+    const scriptNow = KDR.Store.activeScript();
+    const lang = (scriptNow && scriptNow.translationLang) || '';
+    const replicas = '<div class="field" style="margin-top:12px"><label>Реплики по персонажам' +
+      (chars.length ? '' : ' <span class="hint">· сначала добавьте персонажей в «Персонажи…»</span>') + '</label>' +
+      (sc.lines || []).map((l, i) => '<div class="line-row">' +
+        '<select data-lcid data-lidx="' + i + '"><option value="">— без персонажа —</option>' +
+          chars.map((c) => '<option value="' + esc(c.id) + '"' + (c.id === l.cid ? ' selected' : '') + '>' + esc(c.name || 'Без имени') + '</option>').join('') +
+        '</select>' +
+        '<input class="input" data-ltext data-lidx="' + i + '" value="' + esc(l.text) + '" placeholder="Текст реплики" />' +
+        '<button class="btn small danger" data-act="line-del" data-lidx="' + i + '" title="Удалить реплику">✕</button></div>').join('') +
+      '<div class="row-actions" style="margin-top:6px"><button class="btn small" data-act="line-add">+ Реплика</button></div></div>';
+    const trWarn = KDR.translationWarning(sc);
+    const placeBlock = '<div class="extra-grid two" style="margin-top:12px">' +
+      '<div class="field"><label>Локация</label><input class="input" list="loc-list" data-field="location" value="' + esc(sc.location || '') + '" placeholder="Павильон, улица, кухня…" /></div>' +
+      '<div class="field"><label>Реквизит</label><input class="input" data-field="props" value="' + esc(sc.props || '') + '" placeholder="Через запятую: телефон, стакан" /></div>' +
+      '<div class="field" style="grid-column:1 / -1"><label>Перевод' + (lang ? ' (' + esc(lang) + ')' : '') +
+        (trWarn ? ' <span class="chip warn">' + esc(trWarn) + '</span>' : '') + '</label>' +
+        '<textarea data-field="translation" placeholder="Текст сцены на другом языке">' + esc(sc.translation || '') + '</textarea></div></div>';
     return '<div class="scene-card" data-scene-id="' + esc(sc.id) + '" draggable="true">' +
       '<div class="scene-head">' +
         '<span class="drag-handle" title="Перетащить для изменения порядка">⋮⋮</span>' +
         '<span class="scene-num">' + (t.index + 1) + '</span>' +
         '<span class="scene-tc" data-tc>' + KDR.timecode(t.start) + ' → ' + KDR.timecode(t.end) + '</span>' +
         (read > Number(sc.duration || 0) + 0.5 ? '<span class="chip warn" title="Текст не успевается">перегруз</span>' : '') +
+        (KDR.translationWarning(sc) ? '<span class="chip warn" title="Перевод не успевается">перевод</span>' : '') +
         '<input class="scene-title" data-field="title" value="' + esc(sc.title) + '" placeholder="Название сцены" />' +
         '<div class="scene-dur"><input type="number" min="1" max="600" data-field="duration" value="' + esc(sc.duration) + '" /> с</div>' +
         '<select data-field="shotType" title="План">' +
           KDR.SHOT_TYPES.map((x) => '<option' + (sc.shotType === x ? ' selected' : '') + '>' + esc(x) + '</option>').join('') +
         '</select>' +
         '<div class="scene-tools">' +
+          '<button data-act="beat" title="Подогнать длительность под доли такта (BPM)">♪</button>' +
           '<button data-act="fit" title="Подогнать длительность по тексту">⟳</button>' +
           '<button data-act="up" title="Выше">↑</button>' +
           '<button data-act="down" title="Ниже">↓</button>' +
@@ -322,6 +365,7 @@
         '</div>' +
       '</div>' +
       '<div class="scene-body">' +
+        castRow +
         '<div class="field"><label>Визуал / что в кадре <button class="btn small" data-act="image" style="padding:1px 6px;font-size:11px">' +
           (sc.image ? '🖼 Заменить референс' : '+ Референс') + '</button></label>' +
           '<textarea data-field="visual" placeholder="Опишите действие, план, движение камеры…">' + esc(sc.visual) + '</textarea>' +
@@ -341,6 +385,7 @@
             '<div class="field"><label>Переход</label><input type="text" data-field="transition" value="' + esc(sc.transition) + '" placeholder="Склейка, взмах, затемнение…" style="padding:7px 9px;border-radius:7px;border:1px solid var(--border);background:var(--bg)" /></div>' +
             '<div class="field"><label>Сведение / микс</label><input type="text" data-field="mixNotes" value="' + esc(sc.mixNotes) + '" placeholder="Громкость голоса, приглушить музыку…" style="padding:7px 9px;border-radius:7px;border:1px solid var(--border);background:var(--bg)" /></div>' +
           '</div>' +
+          replicas + placeBlock +
           '<div class="field" style="margin-top:12px"><label>Примечание</label>' +
             '<textarea style="min-height:44px" data-field="notes" placeholder="Для оператора, монтажёра или себя…">' + esc(sc.notes) + '</textarea></div>' +
         '</details>' +
@@ -351,7 +396,9 @@
     const script = KDR.Store.activeScript();
     if (!script) { $('scenes').innerHTML = ''; return; }
     const stats = KDR.scriptStats(script);
-    $('scenes').innerHTML = stats.timings.map(sceneHtml).join('');
+    const locations = [...new Set((script.scenes || []).map((s) => String(s.location || '').trim()).filter(Boolean))];
+    $('scenes').innerHTML = '<datalist id="loc-list">' + locations.map((l) => '<option value="' + esc(l) + '"></option>').join('') + '</datalist>' +
+      stats.timings.map(sceneHtml).join('');
     $('btn-add-scene').disabled = false;
   }
 
@@ -370,7 +417,7 @@
       const dur = el.querySelector('[data-field="duration"]');
       if (dur && Number(dur.value) !== Number(t.scene.duration)) dur.value = t.scene.duration;
       const words = el.querySelector('[data-words]');
-      const read = KDR.speakSeconds(t.scene.voiceover) + KDR.speakSeconds(t.scene.dialogue);
+      const read = KDR.speakSeconds(t.scene.voiceover) + KDR.speakSeconds(KDR.dialogueOf(t.scene));
       if (words) words.textContent = KDR.words(t.scene.voiceover) + ' слов · ~' + read + ' с чтения';
       const head = el.querySelector('.scene-head');
       if (head) {
@@ -480,8 +527,14 @@
       script.scenes.splice(idx, 1);
     } else if (action === 'fit') {
       const sc = script.scenes[idx];
-      const d = KDR.suggestDuration([sc.voiceover, sc.dialogue].filter(Boolean).join(' '));
+      const d = KDR.suggestDuration([sc.voiceover, KDR.dialogueOf(sc)].filter(Boolean).join(' '));
       if (!d) { toast('Сначала добавьте закадровый текст или реплики'); return; }
+      sc.duration = d;
+      KDR.Store.touchScene(sc);
+    } else if (action === 'beat') {
+      const sc = script.scenes[idx];
+      const d = KDR.snapToBeat(sc.duration, sc.bpm);
+      if (!d) { toast('Укажите BPM в карточке сцены, чтобы подогнать под доли', 'error'); return; }
       sc.duration = d;
       KDR.Store.touchScene(sc);
     } else if (action === 'image') {
@@ -555,7 +608,7 @@
     return (title || 'сценарий').replace(/[\\/:*?"<>|]/g, '_').slice(0, 80);
   }
 
-  const EXPORT_EXTS = { md: 'md', txt: 'txt', srt: 'srt', vtt: 'vtt', tech: 'txt', json: 'json' };
+  const EXPORT_EXTS = { md: 'md', txt: 'txt', srt: 'srt', vtt: 'vtt', tech: 'txt', json: 'json', shoot: 'md', pack: 'txt' };
 
   async function saveExport(format, text) {
     const ext = EXPORT_EXTS[format] || 'txt';
@@ -576,6 +629,8 @@
     if (format === 'srt') return KDR.toSrt(script);
     if (format === 'vtt') return KDR.toVtt(script);
     if (format === 'tech') return KDR.toTechList(script);
+    if (format === 'shoot') return KDR.shootPlanText(script);
+    if (format === 'pack') return KDR.platformPack(script, exportPlatform).text;
     if (format === 'txt') return KDR.toPlainText(script);
     return KDR.toMarkdown(script);
   }
@@ -676,7 +731,11 @@
       '<button class="btn" data-fmt="tech">Техлист (.txt)</button>' +
       '<button class="btn" data-fmt="json">Библиотека (.json)</button>' +
       '<button class="btn" data-board>🖼 Раскадровка PNG</button>' +
+      '<button class="btn" data-fmt="pack">Пакет для платформ (.txt)</button>' +
+      '<button class="btn" data-fmt="shoot">План съёмки (.md)</button>' +
       '</div>' +
+      '<div class="row-actions" style="margin-top:0"><span class="hint">Платформа для пакета:</span>' +
+        '<select id="pack-platform">' + Object.keys(KDR.PLATFORMS).map((k) => '<option value="' + k + '"' + (k === exportPlatform ? ' selected' : '') + '>' + esc(KDR.PLATFORMS[k].name) + '</option>').join('') + '</select></div>' +
       '<textarea id="export-preview" readonly></textarea>' +
       '<div class="row-actions">' +
         '<button class="btn" data-import-sub>Импорт SRT/VTT в сцены…</button>' +
@@ -691,6 +750,7 @@
       modal.querySelectorAll('[data-fmt]').forEach((b) => b.onclick = () => { fmt = b.dataset.fmt; draw(); });
       modal.querySelector('#btn-export-save').onclick = () => saveExport(fmt, buildExportText(fmt));
       modal.querySelector('[data-board]').onclick = exportStoryboard;
+      modal.querySelector('#pack-platform').onchange = (e) => { exportPlatform = e.target.value; draw(); };
       modal.querySelector('[data-import]').onclick = () => { closeModal(); importJson(); };
       modal.querySelector('[data-import-sub]').onclick = () => { closeModal(); importSubtitlesFile(); };
       draw();
@@ -754,8 +814,30 @@
     }
   }
 
+  function resolvedTheme() {
+    const mode = KDR.Store.state.settings.theme;
+    if (mode === 'system') return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    return mode === 'light' ? 'light' : 'dark';
+  }
+
   function applyTheme() {
-    document.body.classList.toggle('light', KDR.Store.state.settings.theme === 'light');
+    const light = resolvedTheme() === 'light';
+    document.body.classList.toggle('light', light);
+    const btn = $('btn-theme-toggle');
+    if (btn) {
+      btn.textContent = light ? '☾' : '☀';
+      btn.title = (light ? 'Включить тёмную тему' : 'Включить светлую тему') + ' (Ctrl+Shift+T)';
+    }
+  }
+
+  function setTheme(mode) {
+    KDR.Store.update((s) => { s.settings.theme = mode; }, 'theme');
+    applyTheme();
+  }
+
+  function toggleTheme() {
+    setTheme(resolvedTheme() === 'light' ? 'dark' : 'light');
+    toast(resolvedTheme() === 'light' ? 'Светлая тема' : 'Тёмная тема', 'ok');
   }
 
   function openOverviewModal() {
@@ -787,15 +869,16 @@
           : '<div class="hint">Теги пока не добавлены</div>') +
       '</div>' +
       '<div class="setting-group"><div class="setting-title">Оформление</div>' +
-        '<button class="btn" id="btn-theme">' + (KDR.Store.state.settings.theme === 'light' ? '☀ Светлая тема (переключить)' : '☾ Тёмная тема (переключить)') + '</button>' +
+        '<div class="radio-row">' + [['dark', 'Тёмная'], ['light', 'Светлая'], ['system', 'Как в системе']].map((m) =>
+          '<label><input type="radio" name="theme-mode" value="' + m[0] + '"' +
+          ((KDR.Store.state.settings.theme || 'dark') === m[0] ? ' checked' : '') + ' /> ' + m[1] + '</label>').join('') +
+        '</div>' +
+        '<div class="hint" style="margin-top:6px">Быстрое переключение — кнопка ☾/☀ в шапке или Ctrl+Shift+T.</div>' +
       '</div>';
-    openModal('Обзор библиотеки', body, 620, (modal, close) => {
-      modal.querySelector('#btn-theme').onclick = () => {
-        KDR.Store.update((s) => { s.settings.theme = s.settings.theme === 'light' ? 'dark' : 'light'; }, 'theme');
-        applyTheme();
-        close();
-        openOverviewModal();
-      };
+    openModal('Обзор библиотеки', body, 620, (modal) => {
+      modal.querySelectorAll('input[name="theme-mode"]').forEach((r) => {
+        r.onchange = () => setTheme(r.value);
+      });
     });
   }
 
@@ -983,6 +1066,401 @@
       bind(modal);
       refreshPresence(true);
     });
+  }
+
+  // --- Персонажи и роли ---
+  function charactersBodyHtml(script) {
+    const list = KDR.characterList(script);
+    const rows = list.map((c) =>
+      '<div class="char-row" data-char="' + esc(c.id) + '">' +
+        '<input class="input" data-cf="name" placeholder="Имя" value="' + esc(c.name) + '" />' +
+        '<input class="input" data-cf="role" list="char-roles" placeholder="Роль" value="' + esc(c.role) + '" />' +
+        '<input class="input" data-cf="description" placeholder="Характер, внешность, задача в кадре" value="' + esc(c.description) + '" />' +
+        '<button class="btn small danger" data-cdel title="Удалить персонажа">✕</button>' +
+      '</div>').join('');
+    return '<div class="hint" style="margin-bottom:10px">Герои, ведущие и роли сценария. Назначайте их на сцены кнопками «В кадре» в карточке сцены — они попадут в экспорт и технический лист.</div>' +
+      (rows || '<div class="hint" style="margin-bottom:10px">Персонажей пока нет.</div>') +
+      '<datalist id="char-roles">' + KDR.CHARACTER_ROLES.map((r) => '<option value="' + esc(r) + '"></option>').join('') + '</datalist>' +
+      (list.length ? '<div class="setting-group" style="margin-top:12px"><div class="setting-title">Экранное время и реплики</div>' +
+        KDR.characterStats(script).map((c) => '<div class="hist-row"><span><b>' + esc(c.name) + '</b>' + (c.role ? ' · ' + esc(c.role) : '') + '</span>' +
+          '<span class="hint">в кадре ' + c.scenes + ' сцен, ' + c.screenTime + ' с · реплик ' + c.lines + ' (' + c.words + ' слов)</span></div>').join('') + '</div>' : '') +
+      '<div class="row-actions"><button class="btn primary" id="btn-char-add">+ Добавить персонажа</button></div>';
+  }
+
+  function openCharactersModal() {
+    if (!KDR.Store.activeScript()) return;
+    openModal('Персонажи и роли', charactersBodyHtml(KDR.Store.activeScript()), 680, (modal) => {
+      const body = modal.querySelector('.modal-body');
+      const redraw = () => { body.innerHTML = charactersBodyHtml(KDR.Store.activeScript()); bind(); };
+      const bind = () => {
+        body.querySelector('#btn-char-add').onclick = () => {
+          const script = KDR.Store.activeScript();
+          script.characters = KDR.characterList(script).concat([{ id: KDR.uid('chr'), name: '', role: 'Герой', description: '' }]);
+          KDR.Store.touchScript(script);
+          KDR.Store.update(() => {}, 'characters');
+          redraw();
+        };
+        body.querySelectorAll('.char-row').forEach((row) => {
+          const id = row.dataset.char;
+          row.querySelectorAll('[data-cf]').forEach((inp) => {
+            inp.oninput = () => {
+              const script = KDR.Store.activeScript();
+              const c = KDR.characterList(script).find((x) => x.id === id);
+              if (!c) return;
+              c[inp.dataset.cf] = inp.value;
+              KDR.Store.touchScript(script);
+              KDR.Store.update(() => {}, 'characters');
+            };
+            inp.onchange = () => { renderMeta(); renderScenes(); };
+          });
+          row.querySelector('[data-cdel]').onclick = async () => {
+            const script = KDR.Store.activeScript();
+            const c = KDR.characterList(script).find((x) => x.id === id);
+            const ok = await confirmDialog('Удалить персонажа?', '«' + ((c && c.name) || 'Без имени') + '» будет убран со всех сцен.');
+            if (!ok) return;
+            script.characters = KDR.characterList(script).filter((x) => x.id !== id);
+            script.scenes.forEach((sc) => {
+              if ((sc.cast || []).includes(id)) {
+                sc.cast = sc.cast.filter((x) => x !== id);
+                KDR.Store.touchScene(sc);
+              }
+            });
+            KDR.Store.touchScript(script);
+            KDR.Store.update(() => {}, 'characters');
+            redraw();
+            renderMeta();
+            renderScenes();
+          };
+        });
+      };
+      bind();
+    });
+  }
+
+  // --- Реплики по персонажам (построчно) ---
+  function lineClick(btn, card) {
+    const script = KDR.Store.activeScript();
+    const sc = script && card && script.scenes.find((x) => x.id === card.dataset.sceneId);
+    if (!sc) return;
+    if (btn.dataset.act === 'line-add') sc.lines = (sc.lines || []).concat([{ cid: '', text: '' }]);
+    else sc.lines = (sc.lines || []).filter((_, k) => k !== Number(btn.dataset.lidx));
+    KDR.Store.touchScene(sc);
+    KDR.Store.touchScript(script);
+    KDR.Store.update(() => {}, 'scene-edit');
+    renderScenes();
+    refreshDerived();
+  }
+
+  function lineChange(el, kind) {
+    const card = el.closest('[data-scene-id]');
+    const script = KDR.Store.activeScript();
+    const sc = script && card && script.scenes.find((x) => x.id === card.dataset.sceneId);
+    const i = Number(el.dataset.lidx);
+    if (!sc || !sc.lines || !sc.lines[i]) return;
+    sc.lines = sc.lines.map((l, k) => (k === i ? Object.assign({}, l, kind === 'text' ? { text: el.value } : { cid: el.value }) : l));
+    KDR.Store.touchScene(sc);
+    KDR.Store.touchScript(script);
+    KDR.Store.update(() => {}, 'scene-edit');
+    refreshDerived();
+    renderSidebar();
+  }
+
+  // --- Инструменты сценария ---
+  function commitScript(script, reason) {
+    KDR.Store.touchScript(script);
+    KDR.Store.update(() => {}, reason);
+    refreshDerived();
+    renderSidebar();
+  }
+
+  function openTool(name) {
+    const map = {
+      hooks: openHooksModal, shoot: openShootModal, pace: openPaceModal,
+      check: openCheckModal, metrics: openMetricsModal, calendar: openCalendarModal
+    };
+    if (map[name]) map[name]();
+  }
+
+  function openHooksModal() {
+    if (!KDR.Store.activeScript()) return;
+    openModal('Варианты хука', '', 640, (modal) => {
+      const body = modal.querySelector('.modal-body');
+      const draw = () => {
+        const s = KDR.Store.activeScript();
+        const hooks = s.hooks || [];
+        body.innerHTML = '<div class="hint" style="margin-bottom:10px">Варианты первой фразы. «Сделать основным» переносит текст в закадровый текст первой сцены.</div>' +
+          (hooks.length ? hooks.map((h) => '<div class="conflict-card" data-hook="' + esc(h.id) + '">' +
+            '<textarea class="input" data-hf style="min-height:52px;width:100%" placeholder="Первая фраза">' + esc(h.text) + '</textarea>' +
+            '<div class="row-actions"><span class="hint">' + KDR.words(h.text) + ' слов · ~' + KDR.speakSeconds(h.text) + ' с</span>' +
+            '<button class="btn small primary" data-hact="apply">Сделать основным</button>' +
+            '<button class="btn small danger" data-hact="del">Удалить</button></div></div>').join('') : '<div class="hint">Вариантов пока нет</div>') +
+          '<div class="row-actions"><button class="btn primary" id="btn-hook-add">+ Вариант</button></div>';
+        body.querySelector('#btn-hook-add').onclick = () => {
+          s.hooks = hooks.concat([{ id: KDR.uid('hk'), text: '' }]);
+          commitScript(s, 'hooks');
+          draw();
+        };
+        body.querySelectorAll('[data-hook]').forEach((card) => {
+          const id = card.dataset.hook;
+          card.querySelector('[data-hf]').oninput = (e) => {
+            const cur = KDR.Store.activeScript();
+            const h = (cur.hooks || []).find((x) => x.id === id);
+            if (!h) return;
+            h.text = e.target.value;
+            commitScript(cur, 'hooks');
+          };
+          card.querySelector('[data-hact="apply"]').onclick = () => {
+            const cur = KDR.Store.activeScript();
+            if (!KDR.applyHook(cur, id)) return;
+            commitScript(cur, 'hook-apply');
+            renderAll();
+            toast('Вариант стал первой фразой', 'ok');
+            draw();
+          };
+          card.querySelector('[data-hact="del"]').onclick = () => {
+            const cur = KDR.Store.activeScript();
+            cur.hooks = (cur.hooks || []).filter((x) => x.id !== id);
+            commitScript(cur, 'hooks');
+            draw();
+          };
+        });
+      };
+      draw();
+    });
+  }
+
+  function openShootModal() {
+    if (!KDR.Store.activeScript()) return;
+    openModal('План съёмки', '', 720, (modal) => {
+      const body = modal.querySelector('.modal-body');
+      const draw = () => {
+        const s = KDR.Store.activeScript();
+        const plan = KDR.shootPlan(s);
+        body.innerHTML =
+          '<div class="extra-grid two">' +
+            '<div class="field"><label>Дата съёмки</label><input type="date" class="input" data-sf="shootDate" value="' + esc(s.shootDate || '') + '" /></div>' +
+            '<div class="field"><label>Время сбора</label><input type="time" class="input" data-sf="shootTime" value="' + esc(s.shootTime || '') + '" /></div>' +
+          '</div>' +
+          '<div class="field" style="margin-top:10px"><label>Заметки для группы</label><textarea data-sf="shootNotes" style="min-height:44px">' + esc(s.shootNotes || '') + '</textarea></div>' +
+          (plan.groups.length ? plan.groups.map((g) => '<div class="setting-group"><div class="setting-title">📍 ' + esc(g.location) + ' · ' + g.scenes.length + ' сцен · ' + g.duration + ' с</div>' +
+            g.scenes.map((x) => '<div class="hist-row"><span>Сцена ' + x.index + ' · ' + esc(x.title) + '</span><span class="hint">' + x.duration + ' с</span></div>').join('') +
+            (g.props.length ? '<div class="hint" style="margin-top:6px">Реквизит: ' + esc(g.props.join(', ')) + '</div>' : '') + '</div>').join('')
+            : '<div class="hint">Укажите локацию в карточках сцен (поле «Локация») — сцены сгруппируются по съёмочным точкам.</div>') +
+          (plan.unassigned.length ? '<div class="warning">⚠ Без локации: ' + plan.unassigned.map((x) => 'сцена ' + x.index).join(', ') + '</div>' : '') +
+          '<div class="row-actions"><button class="btn primary" id="btn-shoot-export">Сохранить план (.md)</button></div>';
+        body.querySelectorAll('[data-sf]').forEach((inp) => {
+          inp.onchange = () => {
+            const cur = KDR.Store.activeScript();
+            cur[inp.dataset.sf] = inp.value;
+            commitScript(cur, 'shoot');
+          };
+        });
+        body.querySelector('#btn-shoot-export').onclick = () => saveExport('shoot', KDR.shootPlanText(KDR.Store.activeScript()));
+      };
+      draw();
+    });
+  }
+
+  function openPaceModal() {
+    const s = KDR.Store.activeScript();
+    if (!s) return;
+    const scene = (s.scenes || []).find((x) => x.voiceover) || (s.scenes || [])[0];
+    const hasTts = 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
+    openModal('Замер темпа речи',
+      '<div class="hint">Темп переводит слова в секунды во всех расчётах. Прочитайте текст вслух или введите время вручную — хронометраж пересчитается.</div>' +
+      '<div class="field" style="margin-top:10px"><label>Текст для замера</label><textarea id="pace-text" style="min-height:90px">' + esc((scene && scene.voiceover) || '') + '</textarea></div>' +
+      '<div class="row-actions"><button class="btn" id="btn-pace-tts"' + (hasTts ? '' : ' disabled title="Голос недоступен в этой системе"') + '>▶ Прочитать голосом</button>' +
+        '<input class="input" id="pace-manual" type="number" min="1" step="0.1" placeholder="секунд" style="width:110px" />' +
+        '<button class="btn" id="btn-pace-manual">Посчитать по времени</button></div>' +
+      '<div class="status-box" id="pace-result"></div>' +
+      '<div class="row-actions"><button class="btn small" id="btn-pace-reset">Вернуть 2,5 слова/с</button></div>', 640, (modal) => {
+        const result = modal.querySelector('#pace-result');
+        const showCurrent = () => {
+          const wps = KDR.Store.state.settings.wordsPerSec || 2.5;
+          result.className = 'status-box';
+          result.innerHTML = 'Текущий темп: <b>' + wps + '</b> слов/с (≈ ' + Math.round(wps * 60) + ' слов/мин)';
+        };
+        const measure = (seconds) => {
+          const n = KDR.words(modal.querySelector('#pace-text').value);
+          if (!(n > 0) || !(seconds > 0)) {
+            result.className = 'status-box error';
+            result.innerHTML = '✕ Нужны текст и время чтения';
+            return;
+          }
+          const wps = Math.round((n / seconds) * 100) / 100;
+          KDR.Store.update((st) => { st.settings.wordsPerSec = wps; }, 'pace');
+          KDR.setPace(wps);
+          renderAll();
+          result.className = 'status-box ok';
+          result.innerHTML = '✓ ' + n + ' слов за ' + (Math.round(seconds * 10) / 10) + ' с → ' + wps + ' слов/с. Хронометраж пересчитан.';
+        };
+        modal.querySelector('#btn-pace-manual').onclick = () => measure(Number(modal.querySelector('#pace-manual').value));
+        modal.querySelector('#btn-pace-reset').onclick = () => {
+          KDR.Store.update((st) => { st.settings.wordsPerSec = 2.5; }, 'pace');
+          KDR.setPace(2.5);
+          renderAll();
+          showCurrent();
+        };
+        if (hasTts) modal.querySelector('#btn-pace-tts').onclick = () => {
+          const text = modal.querySelector('#pace-text').value.trim();
+          if (!text) return;
+          const u = new SpeechSynthesisUtterance(text);
+          u.lang = 'ru-RU';
+          const t0 = performance.now();
+          u.onend = () => measure((performance.now() - t0) / 1000);
+          u.onerror = () => { result.className = 'status-box error'; result.innerHTML = '✕ Голос недоступен — введите время вручную'; };
+          speechSynthesis.cancel();
+          speechSynthesis.speak(u);
+        };
+        showCurrent();
+      });
+  }
+
+  function openCheckModal() {
+    const s = KDR.Store.activeScript();
+    if (!s) return;
+    const issues = KDR.checkText(s);
+    openModal('Проверка текста', (issues.length
+        ? issues.map((i) => '<div class="warning">⚠ ' + esc(i.text) + '</div>').join('')
+        : '<div class="status-box ok">✓ Замечаний нет</div>') +
+      '<div class="hint" style="margin-top:10px">Проверка подсказывает, но не заменяет оценку рекламы: отметку ставьте по правилам платформы и законодательства.</div>', 600);
+  }
+
+  function openMetricsModal() {
+    if (!KDR.Store.activeScript()) return;
+    openModal('Метрики публикаций', '', 760, (modal) => {
+      const body = modal.querySelector('.modal-body');
+      const draw = () => {
+        const s = KDR.Store.activeScript();
+        const sum = KDR.metricsSummary(s);
+        const summary = sum.count
+          ? '<div class="status-box ok">Публикаций: ' + sum.count + (sum.best ? ' · лучшее удержание: ' + esc(String(sum.best.retention)) + '% (' + esc(sum.best.platform || 'без платформы') + ')' : '') +
+            Object.keys(sum.byPlatform).map((k) => ' · ' + esc(k) + ': среднее удержание ' + sum.byPlatform[k].avgRetention + '%').join('') + '</div>'
+          : '';
+        body.innerHTML = '<div class="hint" style="margin-bottom:10px">Вносите показатели вручную из статистики платформы. Удержание — средний процент просмотра.</div>' + summary +
+          (s.metrics || []).map((m) => '<div class="metric-row" data-metric="' + esc(m.id) + '">' +
+            '<input class="input" data-mf="date" type="date" value="' + esc(m.date || '') + '" />' +
+            '<input class="input" data-mf="platform" list="metric-platforms" placeholder="Платформа" value="' + esc(m.platform || '') + '" />' +
+            '<input class="input" data-mf="views" type="number" min="0" placeholder="Просмотры" value="' + esc(m.views ?? '') + '" />' +
+            '<input class="input" data-mf="retention" type="number" min="0" max="100" placeholder="Удержание %" value="' + esc(m.retention ?? '') + '" />' +
+            '<button class="btn small danger" data-mdel title="Удалить запись">✕</button></div>').join('') +
+          '<datalist id="metric-platforms">' + Object.keys(KDR.PLATFORMS).map((k) => '<option value="' + esc(KDR.PLATFORMS[k].name) + '"></option>').join('') + '</datalist>' +
+          '<div class="row-actions"><button class="btn primary" id="btn-metric-add">+ Запись</button></div>';
+        body.querySelector('#btn-metric-add').onclick = () => {
+          s.metrics = (s.metrics || []).concat([{ id: KDR.uid('mt'), date: new Date().toISOString().slice(0, 10), platform: '', views: '', retention: '' }]);
+          commitScript(s, 'metrics');
+          draw();
+        };
+        body.querySelectorAll('[data-metric]').forEach((row) => {
+          const id = row.dataset.metric;
+          row.querySelectorAll('[data-mf]').forEach((inp) => {
+            inp.oninput = () => {
+              const cur = KDR.Store.activeScript();
+              const m = (cur.metrics || []).find((x) => x.id === id);
+              if (!m) return;
+              const f = inp.dataset.mf;
+              m[f] = (f === 'views' || f === 'retention') ? (inp.value === '' ? '' : Number(inp.value)) : inp.value;
+              commitScript(cur, 'metrics');
+            };
+            inp.onchange = draw;
+          });
+          row.querySelector('[data-mdel]').onclick = () => {
+            const cur = KDR.Store.activeScript();
+            cur.metrics = (cur.metrics || []).filter((x) => x.id !== id);
+            commitScript(cur, 'metrics');
+            draw();
+          };
+        });
+      };
+      draw();
+    });
+  }
+
+  function openCalendarModal() {
+    const now = new Date();
+    if (!calendarView) calendarView = { y: now.getFullYear(), m: now.getMonth() };
+    openModal('Календарь публикаций', '', 780, (modal) => {
+      const body = modal.querySelector('.modal-body');
+      const draw = () => {
+        const scripts = KDR.Store.state.library.scripts.filter((x) => !x.deleted);
+        const byDay = {};
+        scripts.forEach((x) => { if (x.pubDate) (byDay[x.pubDate] = byDay[x.pubDate] || []).push(x); });
+        const undated = scripts.filter((x) => !x.pubDate);
+        const monthName = new Date(calendarView.y, calendarView.m, 1).toLocaleString('ru-RU', { month: 'long', year: 'numeric' });
+        body.innerHTML =
+          '<div class="row-actions" style="margin-top:0;justify-content:space-between"><button class="btn small" data-cal="-1">← Назад</button><b>' + esc(monthName) + '</b><button class="btn small" data-cal="1">Вперёд →</button></div>' +
+          '<div class="cal-grid">' + ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((d) => '<div class="cal-head">' + d + '</div>').join('') +
+          KDR.calendarCells(calendarView.y, calendarView.m).map((c) => '<div class="cal-cell' + (c.inMonth ? '' : ' off') + '"><div class="cal-day">' + c.day + '</div>' +
+            (byDay[c.key] || []).map((x) => '<button class="cal-item' + (x.status === 'Опубликовано' ? ' done' : '') + '" data-open="' + esc(x.id) + '">' + esc(x.title) + '</button>').join('') + '</div>').join('') +
+          '</div>' +
+          (undated.length ? '<div class="hint" style="margin-top:10px">Без даты публикации: ' + undated.map((x) => esc(x.title)).join(' · ') + '</div>' : '');
+        body.querySelectorAll('[data-cal]').forEach((b) => b.onclick = () => {
+          calendarView.m += Number(b.dataset.cal);
+          if (calendarView.m < 0) { calendarView.m = 11; calendarView.y--; }
+          if (calendarView.m > 11) { calendarView.m = 0; calendarView.y++; }
+          draw();
+        });
+        body.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => {
+          KDR.Store.update((s) => { s.settings.activeScriptId = b.dataset.open; }, 'open-script');
+          closeModal();
+          renderAll();
+        });
+      };
+      draw();
+    });
+  }
+
+  function pushRemoteState() {
+    if (!remoteInfo || !window.kadrAPI || !window.kadrAPI.remoteState) return;
+    const script = KDR.Store.activeScript();
+    if (!script) return;
+    window.kadrAPI.remoteState({
+      title: script.title || '',
+      current: tele.current,
+      playing: tele.playing,
+      scenes: KDR.sceneTimings(script).map((t) => ({
+        tc: KDR.timecode(t.start) + '–' + KDR.timecode(t.end),
+        title: t.scene.title || 'Сцена',
+        text: [t.scene.voiceover, KDR.replicasText(script, t.scene)].filter(Boolean).join('\n')
+      }))
+    });
+  }
+
+  async function openRemote() {
+    if (!window.kadrAPI || !window.kadrAPI.remoteStart) { toast('Доступно только в приложении', 'error'); return; }
+    let info;
+    try { info = await window.kadrAPI.remoteStart(); } catch (err) { toast('Не удалось запустить: ' + err.message, 'error'); return; }
+    remoteInfo = info;
+    pushRemoteState();
+    openModal('Суфлёр на телефоне',
+      '<div class="hint">Откройте адрес в браузере телефона в той же Wi-Fi сети. Адрес работает, пока открыто «Кадр» и суфлёр не отключён.</div>' +
+      '<div class="status-box ok" style="word-break:break-all;margin-top:10px"><b>' + esc(info.url) + '</b></div>' +
+      '<div class="row-actions"><button class="btn primary" id="btn-remote-copy">Скопировать адрес</button><button class="btn" id="btn-remote-stop">Отключить</button></div>', 560, (modal, close) => {
+        modal.querySelector('#btn-remote-copy').onclick = () => {
+          if (navigator.clipboard) navigator.clipboard.writeText(info.url).then(() => toast('Адрес скопирован', 'ok'));
+        };
+        modal.querySelector('#btn-remote-stop').onclick = async () => {
+          await window.kadrAPI.remoteStop();
+          remoteInfo = null;
+          close();
+          toast('Удалённый суфлёр отключён');
+        };
+      });
+  }
+
+  function handleRemoteCommand(action) {
+    if (!tele.open) return;
+    const script = KDR.Store.activeScript();
+    if (!script) return;
+    const last = KDR.sceneTimings(script).length - 1;
+    if (action === 'next') tele.current = Math.min(last, tele.current + 1);
+    else if (action === 'prev') tele.current = Math.max(0, tele.current - 1);
+    else if (action === 'reset') tele.current = 0;
+    else if (action === 'play') tele.playing = true;
+    else if (action === 'pause') tele.playing = false;
+    else return;
+    if (action === 'play' || action === 'pause') drawTeleprompter();
+    else jumpTeleScene();
   }
 
   // --- Конфликты, история версий, журнал правок ---
@@ -1239,10 +1717,12 @@
         '<button class="btn primary" data-tp="play">' + (tele.playing ? '⏸ Пауза' : '▶ Запись') + '</button>' +
         '<button class="btn" data-tp="next">Сцена →</button>' +
         '<button class="btn" data-tp="smaller">A−</button><button class="btn" data-tp="bigger">A+</button>' +
+        '<button class="btn" data-tp="remote" title="Открыть суфлёр на телефоне">📱 Телефон</button>' +
         '<button class="btn" data-tp="close">Выход (Esc)</button>' +
       '</div>' +
       '<div class="tp-content" id="tp-content">' + timings.map((t, i) => {
-        const text = [t.scene.voiceover, t.scene.dialogue ? 'Реплики: ' + t.scene.dialogue : ''].filter(Boolean).join('\n');
+        const rep = KDR.replicasText(script, t.scene);
+        const text = [t.scene.voiceover, rep ? 'Реплики: ' + rep : ''].filter(Boolean).join('\n');
         return '<div class="tp-scene' + (i === tele.current ? ' current' : '') + '" data-tp-scene="' + i + '">' +
           '<div class="tp-tc">' + KDR.timecode(t.start) + '–' + KDR.timecode(t.end) + ' · ' + (t.index + 1) + '. ' + esc(t.scene.title) + '</div>' +
           '<div class="tp-text" style="font-size:' + tele.font + 'px">' + (text ? esc(text) : '<span style="color:var(--dim)">(нет текста)</span>') + '</div>' +
@@ -1260,10 +1740,12 @@
         else if (a === 'smaller') { tele.font = Math.max(20, tele.font - 6); drawTeleprompter(); }
         else if (a === 'prev') { tele.current = Math.max(0, tele.current - 1); jumpTeleScene(); }
         else if (a === 'next') { tele.current = Math.min(timings.length - 1, tele.current + 1); jumpTeleScene(); }
+        else if (a === 'remote') openRemote();
       };
     });
     const active = root.querySelector('.tp-scene.current');
     if (active) active.scrollIntoView({ block: 'center' });
+    pushRemoteState();
   }
 
   function jumpTeleScene() {
@@ -1314,6 +1796,7 @@
     $('btn-overview').onclick = openOverviewModal;
     $('btn-sync').onclick = openSyncModal;
     $('btn-update').onclick = openUpdateModal;
+    $('btn-theme-toggle').onclick = toggleTheme;
     $('sidebar-sync').addEventListener('click', (e) => {
       if (e.target.closest('#btn-conflict-alert')) { e.stopPropagation(); openConflictsModal(); return; }
       openSyncModal();
@@ -1347,6 +1830,9 @@
       renderSidebar();
     });
     $('script-meta').addEventListener('click', (e) => {
+      if (e.target.closest('#btn-characters')) { openCharactersModal(); return; }
+      const tool = e.target.closest('[data-tool]');
+      if (tool) { openTool(tool.dataset.tool); return; }
       const preset = e.target.closest('[data-preset]');
       if (!preset) return;
       const script = KDR.Store.activeScript();
@@ -1373,6 +1859,7 @@
 
     const scenesEl = $('scenes');
     scenesEl.addEventListener('input', (e) => {
+      if (e.target.dataset.ltext !== undefined) { lineChange(e.target, 'text'); return; }
       const field = e.target.dataset.field;
       if (!field || field === 'shotType') return;
       const card = e.target.closest('[data-scene-id]');
@@ -1388,6 +1875,7 @@
       renderSidebar();
     });
     scenesEl.addEventListener('change', (e) => {
+      if (e.target.dataset.lcid !== undefined) { lineChange(e.target, 'speaker'); return; }
       const field = e.target.dataset.field;
       if (field !== 'shotType') return;
       const card = e.target.closest('[data-scene-id]');
@@ -1399,9 +1887,24 @@
       KDR.Store.update(() => {}, 'scene-edit');
     });
     scenesEl.addEventListener('click', (e) => {
+      const castBtn = e.target.closest('[data-cast]');
+      if (castBtn) {
+        const card = castBtn.closest('[data-scene-id]');
+        const script = KDR.Store.activeScript();
+        const sc = script && card && script.scenes.find((x) => x.id === card.dataset.sceneId);
+        if (!sc) return;
+        const id = castBtn.dataset.cast;
+        sc.cast = (sc.cast || []).includes(id) ? sc.cast.filter((x) => x !== id) : (sc.cast || []).concat([id]);
+        KDR.Store.touchScene(sc);
+        KDR.Store.touchScript(script);
+        KDR.Store.update(() => {}, 'scene-edit');
+        renderScenes();
+        return;
+      }
       const btn = e.target.closest('[data-act]');
       if (!btn) return;
       const card = btn.closest('[data-scene-id]');
+      if (btn.dataset.act === 'line-add' || btn.dataset.act === 'line-del') { lineClick(btn, card); return; }
       if (card) sceneAction(btn.dataset.act, card.dataset.sceneId);
     });
     scenesEl.addEventListener('dragstart', (e) => {
@@ -1466,6 +1969,7 @@
       }
       case 'sync:settings': openSyncModal(); break;
       case 'app:update': openUpdateModal(); break;
+      case 'view:theme': toggleTheme(); break;
       case 'view:teleprompter': openTeleprompter(); break;
       case 'app:search': $('script-search').focus(); break;
     }
@@ -1517,10 +2021,66 @@
     results.push(check('экспорт VTT', vtt.startsWith('WEBVTT') && vtt.includes('00:00:00.000 -->')));
     results.push(check('разбор субтитров', KDR.parseSubtitles(srt).length >= 2 && KDR.parseSubtitles(vtt).length >= 2));
     results.push(check('техлист', KDR.toTechList(sc).includes('ТЕХНИЧЕСКИЙ ЛИСТ') && KDR.toTechList(sc).includes('План:')));
-    results.push(check('чек-лист перед публикацией', KDR.checklist(sc).total === 6));
+    results.push(check('чек-лист перед публикацией', KDR.checklist(sc).total === 7));
     sc.scenes[0].duration = 1;
     const fitted = KDR.fitDurations(sc);
     results.push(check('автоподгонка длительности', fitted >= 1 && sc.scenes[0].duration >= 2, 'подогнано ' + fitted));
+    const castScript = KDR.makeScript({ title: 'Тест ролей' });
+    castScript.characters = [{ id: 'chr_test_a', name: 'Анна', role: 'Ведущий', description: 'уверенная' }];
+    castScript.scenes[0].cast = ['chr_test_a', 'chr_missing'];
+    results.push(check('список персонажей и участники сцены', KDR.castNames(castScript, castScript.scenes[0]).join() === 'Анна' &&
+      KDR.toMarkdown(castScript).includes('## Персонажи') && KDR.toMarkdown(castScript).includes('**В кадре:** Анна') &&
+      KDR.toTechList(castScript).includes('В кадре: Анна')));
+    const castMerged = window.KadrSync.mergeLibrary(
+      { version: 1, scripts: [KDR.clone(castScript)], updatedAt: 0 },
+      { version: 1, scripts: [KDR.clone(Object.assign({}, castScript, { characters: undefined, scenes: castScript.scenes.map((sc) => Object.assign({}, sc, { cast: undefined })) }))], updatedAt: 0 },
+      { version: 1, scripts: [], updatedAt: 0 });
+    const castMergedScript = castMerged.library.scripts.find((x) => x.id === castScript.id);
+    results.push(check('персонажи сохраняются при слиянии', Boolean(castMergedScript) &&
+      castMergedScript.characters.length === 1 && castMergedScript.scenes[0].cast.includes('chr_test_a')));
+
+    const featScript = KDR.makeScript({ title: 'Тест функций', tags: 'еда, рецепты' });
+    featScript.characters = [
+      { id: 'chr_f1', name: 'Анна', role: 'Ведущий', description: '' },
+      { id: 'chr_f2', name: 'Борис', role: 'Гость', description: '' }
+    ];
+    featScript.scenes = [
+      KDR.makeScene({ title: 'Хук', duration: 4, cast: ['chr_f1'], location: 'Кухня', props: 'чашка, нож', voiceover: 'Одна фраза', lines: [{ cid: 'chr_f2', text: 'Да, точно' }] }),
+      KDR.makeScene({ title: 'Финал', duration: 6, cast: ['chr_f1', 'chr_f2'], location: 'Кухня', props: 'нож', voiceover: 'Конец' }),
+      KDR.makeScene({ title: 'Двор', duration: 3, location: '' })
+    ];
+    results.push(check('реплики по персонажам учитываются в тексте', KDR.dialogueOf(featScript.scenes[0]) === 'Да, точно' &&
+      KDR.replicasText(featScript, featScript.scenes[0]) === 'Борис: Да, точно'));
+    const cstats = KDR.characterStats(featScript);
+    results.push(check('экранное время и реплики персонажей', cstats[0].screenTime === 10 && cstats[1].lines === 1 && cstats[1].screenTime === 6));
+    const plan = KDR.shootPlan(featScript);
+    results.push(check('план съёмки группирует сцены по локациям', plan.groups.length === 1 && plan.groups[0].scenes.length === 2 &&
+      plan.unassigned.length === 1 && plan.props.length === 2 && KDR.shootPlanText(featScript).includes('### Кухня')));
+    results.push(check('бит-сетка: длительность кратна доле', KDR.snapToBeat(5, 100) === 4.8 && KDR.snapToBeat(5, 0) === null));
+    const pack = KDR.platformPack(featScript, 'tiktok');
+    results.push(check('пакет TikTok: лимит подписи и хэштеги', pack.caption.length <= 2200 && pack.hashtags.includes('#еда') && pack.hashtags.includes('#tiktok')));
+    results.push(check('пакет Shorts: заголовок до 100 знаков', KDR.platformPack(featScript, 'shorts').title.length <= 100));
+    const badScript = KDR.makeScript({ title: 'Плохой', scenes: [KDR.makeScene({ voiceover: 'Купите со скидкой, гарантированно вылечит!' })] });
+    const issueCodes = KDR.checkText(badScript).map((i) => i.code);
+    results.push(check('проверка текста находит рекламу и обещания', issueCodes.includes('ad') && issueCodes.includes('claim')));
+    const okScript = KDR.makeScript({ title: 'Ок', scenes: [KDR.makeScene({ voiceover: 'Реклама. Скидка на кофе.' })] });
+    results.push(check('реклама с отметкой не получает предупреждение', KDR.checkText(okScript).every((i) => i.code !== 'ad')));
+    const mScript = KDR.makeScript({ title: 'Метрики', metrics: [
+      { id: 'm1', platform: 'TikTok', views: 1000, retention: 40 },
+      { id: 'm2', platform: 'TikTok', views: 500, retention: 60 },
+      { id: 'm3', platform: 'Reels', views: 200, retention: 20 }] });
+    const ms = KDR.metricsSummary(mScript);
+    results.push(check('метрики: среднее удержание и лучший ролик', ms.byPlatform.TikTok.avgRetention === 50 && ms.best.retention === 60));
+    const cells = KDR.calendarCells(2026, 11);
+    results.push(check('календарь: 42 ячейки с понедельника', cells.length === 42 && cells.some((c) => c.key === '2026-12-28' && c.inMonth)));
+    const hookScript = KDR.makeScript({ title: 'Хуки', hooks: [{ id: 'hk1', text: 'Новый хук' }] });
+    results.push(check('вариант хука становится первой фразой', KDR.applyHook(hookScript, 'hk1') && hookScript.scenes[0].voiceover === 'Новый хук'));
+    results.push(check('предупреждение о переводе, который не влезает', KDR.translationWarning({ translation: 'a b c d e f g h i j k l', duration: 2 }) !== '' &&
+      KDR.translationWarning({ translation: 'a', duration: 5 }) === ''));
+    KDR.setPace(2);
+    results.push(check('замер темпа меняет расчёт секунд', KDR.speakSeconds('один два три четыре') === 2));
+    KDR.setPace(2.5);
+
     const tpl = KDR.TEMPLATES[0];
     const tplScript = KDR.createFromTemplate(tpl);
     results.push(check('шаблоны сценариев', tplScript.scenes.length === tpl.scenes.length && tplScript.targetDuration === tpl.targetDuration));
@@ -1696,8 +2256,51 @@
       app.openUpdateModal();
       results.push(check('окно обновлений', Boolean($('btn-update-check') && $('btn-update-zip'))));
       escKey();
+      const toolWindows = [
+        ['хуки', app.openHooksModal, '[data-hact="apply"], #btn-hook-add'],
+        ['план съёмки', app.openShootModal, '#btn-shoot-export'],
+        ['замер темпа', app.openPaceModal, '#btn-pace-manual'],
+        ['проверка текста', app.openCheckModal, '.modal-body'],
+        ['метрики', app.openMetricsModal, '#btn-metric-add'],
+        ['календарь', app.openCalendarModal, '.cal-grid']
+      ];
+      for (const [name, open, marker] of toolWindows) {
+        try {
+          await open();
+          results.push(check('окно «' + name + '» открывается', Boolean(document.querySelector(marker))));
+        } catch (err) {
+          results.push(check('окно «' + name + '» открывается', false, err.message));
+        }
+        escKey();
+      }
     } catch (err) {
       results.push(check('окна интерфейса', false, err.message));
+    }
+
+    // Светлая и тёмная тема, режим «как в системе»
+    setTheme('light');
+    const lightOn = document.body.classList.contains('light');
+    setTheme('dark');
+    const lightOff = !document.body.classList.contains('light');
+    KDR.Store.update((s) => { s.settings.theme = 'system'; }, 'theme');
+    applyTheme();
+    const systemOk = document.body.classList.contains('light') === window.matchMedia('(prefers-color-scheme: light)').matches;
+    setTheme('dark');
+    results.push(check('переключение тем: светлая, тёмная, как в системе', lightOn && lightOff && systemOk));
+
+    // Суфлёр на телефоне: страница отдаётся только с токеном
+    if (window.kadrAPI && window.kadrAPI.remoteStart) {
+      try {
+        const remote = await window.kadrAPI.remoteStart();
+        const base = remote.localUrl.split('/?')[0];
+        const page = await fetch(remote.localUrl);
+        results.push(check('удалённый суфлёр отдаёт страницу по ссылке с токеном', page.ok && (await page.text()).includes('Суфлёр')));
+        const noToken = await fetch(base + '/api/state');
+        results.push(check('удалённый суфлёр без токена закрыт', noToken.status === 403));
+        await window.kadrAPI.remoteStop();
+      } catch (err) {
+        results.push(check('удалённый суфлёр', false, err.message));
+      }
     }
 
     await S.saveNow();
@@ -1708,13 +2311,22 @@
   async function init() {
     await KDR.Store.init();
     applyTheme();
+    window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+      if (KDR.Store.state.settings.theme === 'system') applyTheme();
+    });
+    KDR.setPace(KDR.Store.state.settings.wordsPerSec);
     bindEvents();
     renderAll();
     if (window.kadrAPI && window.kadrAPI.onMenuAction) window.kadrAPI.onMenuAction(handleMenuAction);
+    if (window.kadrAPI && window.kadrAPI.onRemoteCommand) window.kadrAPI.onRemoteCommand(handleRemoteCommand);
     KDR.Sync.start();
     if (KDR.Sync.enabled()) KDR.Sync.syncNow({ silent: true });
     window.__KADR_SMOKE__ = runSmokeTest;
-    window.__KADR_APP__ = { resolveConflict, openSyncModal, openConflictsModal, openHistoryModal, openUpdateModal, handleMenuAction };
+    window.__KADR_APP__ = {
+      resolveConflict, openSyncModal, openConflictsModal, openHistoryModal, openUpdateModal, handleMenuAction,
+      openHooksModal, openShootModal, openPaceModal, openCheckModal, openMetricsModal, openCalendarModal, openRemote,
+      setTheme, toggleTheme
+    };
     window.__KADR_READY__ = true;
   }
 

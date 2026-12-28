@@ -6,7 +6,11 @@
   "scripts": {
     "start": "electron .",
     "smoke-test": "electron . --smoke-test",
-    "sync-server": "node server.js"
+    "sync-server": "node server.js",
+    "dist": "electron-builder --win"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "electron-builder": "^26.18.0"
+  }
 }

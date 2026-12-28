@@ -12,6 +12,16 @@
   --green: #66c79b;
   --red: #e77b7b;
   --blue: #7fb4e8;
+  --seg-1: #2b3241;
+  --seg-2: #333b4d;
+  --seg-3: #2d3748;
+  --seg-hover: #3c465b;
+  --overlay: rgba(5, 7, 11, .72);
+  --shadow: rgba(0, 0, 0, .5);
+  --beat: rgba(255, 255, 255, .22);
+  --scroll: #363c49;
+  --hover-border: #454c5c;
+  --tp-bg: #0f1116;
   --radius: 10px;
 }
 
@@ -27,7 +37,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 ::selection { background: rgba(232, 164, 92, .3); }
 ::-webkit-scrollbar { width: 9px; height: 9px; }
-::-webkit-scrollbar-thumb { background: #363c49; border-radius: 6px; }
+::-webkit-scrollbar-thumb { background: var(--scroll); border-radius: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 
 #app { display: flex; flex-direction: column; height: 100vh; }
@@ -64,7 +74,7 @@ button { cursor: pointer; }
   border-radius: 7px; padding: 7px 12px; color: var(--text);
   transition: background .15s, border-color .15s; white-space: nowrap;
 }
-.btn:hover { background: var(--surface-3); border-color: #454c5c; }
+.btn:hover { background: var(--surface-3); border-color: var(--hover-border); }
 .btn.primary { background: var(--accent); color: #1b1510; border-color: var(--accent); font-weight: 600; }
 .btn.primary:hover { background: #f0b470; }
 .btn.danger { color: var(--red); }
@@ -200,13 +210,13 @@ button { cursor: pointer; }
 
 /* Модальные окна */
 .modal-backdrop {
-  position: fixed; inset: 0; background: rgba(5, 7, 11, .72);
+  position: fixed; inset: 0; background: var(--overlay);
   display: flex; align-items: center; justify-content: center; z-index: 50; padding: 20px;
 }
 .modal {
   width: 100%; max-width: 600px; max-height: 88vh; overflow-y: auto;
   background: var(--surface); border: 1px solid var(--border);
-  border-radius: 12px; box-shadow: 0 22px 60px rgba(0,0,0,.5);
+  border-radius: 12px; box-shadow: 0 22px 60px var(--shadow);
 }
 .modal-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -246,7 +256,7 @@ button { cursor: pointer; }
 
 /* Суфлёр */
 .teleprompter {
-  position: fixed; inset: 0; z-index: 80; background: #0f1116;
+  position: fixed; inset: 0; z-index: 80; background: var(--tp-bg);
   display: flex; flex-direction: column;
 }
 .hidden { display: none !important; }
@@ -289,12 +299,12 @@ button { cursor: pointer; }
 .tl-seg {
   position: relative; display: flex; flex-direction: column; justify-content: center;
   padding: 0 8px; min-width: 18px; border-right: 1px solid var(--surface);
-  background: #2b3241; cursor: pointer; overflow: hidden; flex: none;
+  background: var(--seg-1); cursor: pointer; overflow: hidden; flex: none;
   transition: background .15s;
 }
-.tl-seg:nth-child(3n+2) { background: #333b4d; }
-.tl-seg:nth-child(3n+3) { background: #2d3748; }
-.tl-seg:hover { background: #3c465b; }
+.tl-seg:nth-child(3n+2) { background: var(--seg-2); }
+.tl-seg:nth-child(3n+3) { background: var(--seg-3); }
+.tl-seg:hover { background: var(--seg-hover); }
 .tl-seg.hook { background: rgba(232,164,92,.28); }
 .tl-seg.overload { background: rgba(231,123,123,.3); }
 .tl-seg .tl-num { font-size: 11px; font-weight: 700; color: var(--accent); }
@@ -345,6 +355,38 @@ button { cursor: pointer; }
 .scene-thumb { max-width: 100%; max-height: 120px; border-radius: 6px; margin-top: 6px; border: 1px solid var(--border); }
 .extra-grid.two { grid-template-columns: repeat(2, 1fr); }
 
+/* Персонажи и роли */
+.cast-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cast-title { font-size: 12px; font-weight: 600; color: var(--muted); margin-right: 4px; }
+.cast-chip b { font-weight: 600; }
+.cast-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+.cast-label { font-size: 11.5px; color: var(--muted); margin-right: 2px; }
+.cast-toggle {
+  padding: 3px 10px; border-radius: 999px; font-size: 12px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--bg); color: var(--text);
+}
+.cast-toggle.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.char-row { display: grid; grid-template-columns: 1.1fr 0.8fr 1.6fr auto; gap: 6px; margin-bottom: 7px; align-items: center; }
+
+/* Инструменты, реплики, календарь, метрики */
+.tools-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.line-row { display: grid; grid-template-columns: 1fr 1.6fr auto; gap: 6px; margin-bottom: 6px; align-items: center; }
+.line-row select { padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+.tl-beat { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--beat); pointer-events: none; }
+.tl-beat.bar { background: rgba(232,164,92,.7); }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 10px; }
+.cal-head { font-size: 11px; color: var(--muted); text-align: center; }
+.cal-cell { min-height: 70px; border: 1px solid var(--border); border-radius: 6px; padding: 4px; background: var(--surface-2); }
+.cal-cell.off { opacity: .4; }
+.cal-day { font-size: 11px; color: var(--muted); }
+.cal-item {
+  display: block; width: 100%; text-align: left; margin-top: 3px; font-size: 11px; padding: 2px 4px;
+  border-radius: 4px; border: none; background: var(--accent-soft); color: var(--text); cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cal-item.done { opacity: .6; }
+.metric-row { display: grid; grid-template-columns: 1fr 1fr .8fr .8fr auto; gap: 6px; margin-bottom: 7px; align-items: center; }
+
 /* Конфликты, история, присутствие */
 .sync-alert {
   margin-top: 6px; padding: 5px 8px; border-radius: 6px; cursor: pointer;
@@ -375,7 +417,19 @@ body.light {
   --dim: #8d8579;
   --accent: #c47a2c;
   --accent-soft: rgba(196,122,44,.13);
+  --seg-1: #ece6d9;
+  --seg-2: #e5dece;
+  --seg-3: #f1ece2;
+  --seg-hover: #ddd4c2;
+  --overlay: rgba(60, 50, 35, .32);
+  --shadow: rgba(60, 50, 35, .2);
+  --beat: rgba(70, 55, 35, .28);
+  --scroll: #cdc3b1;
+  --hover-border: #bdb3a1;
+  --tp-bg: #f5f3ef;
 }
+
+body.light .warning, body.light .chip.warn, body.light .sync-alert { color: #8a4a10; }
 
 @media (max-width: 1000px) {
   .scene-body { grid-template-columns: 1fr; }

@@ -5,3 +5,4 @@ kadr-library.json
 kadr-encrypted.json
 kadr-update.json
 *.log
+dist/
