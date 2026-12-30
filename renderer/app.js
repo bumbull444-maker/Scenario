@@ -323,7 +323,7 @@
       (chars.length
         ? chars.map((c) => '<button class="cast-toggle' + ((sc.cast || []).includes(c.id) ? ' on' : '') + '" data-cast="' + esc(c.id) +
             '" title="' + esc(KDR.characterLabel(c)) + '">' + esc(c.name || 'Без имени') + '</button>').join('')
-        : '<span class="hint">персонажей нет — добавьте их кнопкой «Персонажи…» вверху</span>') +
+        : '<span class="hint">нет персонажей — добавьте в «Персонажи…»</span>') +
       '</div>';
     const scriptNow = KDR.Store.activeScript();
     const lang = (scriptNow && scriptNow.translationLang) || '';
@@ -333,7 +333,7 @@
         '<select data-lcid data-lidx="' + i + '"><option value="">— без персонажа —</option>' +
           chars.map((c) => '<option value="' + esc(c.id) + '"' + (c.id === l.cid ? ' selected' : '') + '>' + esc(c.name || 'Без имени') + '</option>').join('') +
         '</select>' +
-        '<input class="input" data-ltext data-lidx="' + i + '" value="' + esc(l.text) + '" placeholder="Текст реплики" />' +
+        '<textarea class="input" data-ltext data-lidx="' + i + '" rows="1" placeholder="Текст реплики">' + esc(l.text) + '</textarea>' +
         '<button class="btn small danger" data-act="line-del" data-lidx="' + i + '" title="Удалить реплику">✕</button></div>').join('') +
       '<div class="row-actions" style="margin-top:6px"><button class="btn small" data-act="line-add">+ Реплика</button></div></div>';
     const trWarn = KDR.translationWarning(sc);
@@ -351,6 +351,7 @@
         (read > Number(sc.duration || 0) + 0.5 ? '<span class="chip warn" title="Текст не успевается">перегруз</span>' : '') +
         (KDR.translationWarning(sc) ? '<span class="chip warn" title="Перевод не успевается">перевод</span>' : '') +
         '<input class="scene-title" data-field="title" value="' + esc(sc.title) + '" placeholder="Название сцены" />' +
+        castRow +
         '<div class="scene-dur"><input type="number" min="1" max="600" data-field="duration" value="' + esc(sc.duration) + '" /> с</div>' +
         '<select data-field="shotType" title="План">' +
           KDR.SHOT_TYPES.map((x) => '<option' + (sc.shotType === x ? ' selected' : '') + '>' + esc(x) + '</option>').join('') +
@@ -365,7 +366,6 @@
         '</div>' +
       '</div>' +
       '<div class="scene-body">' +
-        castRow +
         '<div class="field"><label>Визуал / что в кадре <button class="btn small" data-act="image" style="padding:1px 6px;font-size:11px">' +
           (sc.image ? '🖼 Заменить референс' : '+ Референс') + '</button></label>' +
           '<textarea data-field="visual" placeholder="Опишите действие, план, движение камеры…">' + esc(sc.visual) + '</textarea>' +
@@ -381,9 +381,9 @@
           '</div>' +
           '<div class="extra-grid two" style="margin-top:12px">' +
             '<div class="field"><label>Музыка / трек</label><textarea style="min-height:44px" data-field="music" placeholder="Композиция или настроение…">' + esc(sc.music) + '</textarea></div>' +
-            '<div class="field"><label>BPM</label><input type="text" data-field="bpm" value="' + esc(sc.bpm) + '" placeholder="напр. 110" style="padding:7px 9px;border-radius:7px;border:1px solid var(--border);background:var(--bg)" /></div>' +
-            '<div class="field"><label>Переход</label><input type="text" data-field="transition" value="' + esc(sc.transition) + '" placeholder="Склейка, взмах, затемнение…" style="padding:7px 9px;border-radius:7px;border:1px solid var(--border);background:var(--bg)" /></div>' +
-            '<div class="field"><label>Сведение / микс</label><input type="text" data-field="mixNotes" value="' + esc(sc.mixNotes) + '" placeholder="Громкость голоса, приглушить музыку…" style="padding:7px 9px;border-radius:7px;border:1px solid var(--border);background:var(--bg)" /></div>' +
+            '<div class="field"><label>BPM</label><input class="input" type="text" data-field="bpm" value="' + esc(sc.bpm) + '" placeholder="напр. 110" /></div>' +
+            '<div class="field"><label>Переход</label><input class="input" type="text" data-field="transition" value="' + esc(sc.transition) + '" placeholder="Склейка, взмах, затемнение…" /></div>' +
+            '<div class="field"><label>Сведение / микс</label><input class="input" type="text" data-field="mixNotes" value="' + esc(sc.mixNotes) + '" placeholder="Громкость голоса, приглушить музыку…" /></div>' +
           '</div>' +
           replicas + placeBlock +
           '<div class="field" style="margin-top:12px"><label>Примечание</label>' +
@@ -392,13 +392,44 @@
       '</div></div>';
   }
 
-  function renderScenes() {
+  function captureSceneUiState() {
+    const state = {};
+    document.querySelectorAll('#scenes [data-scene-id]').forEach((card) => {
+      const details = card.querySelector('details.extra');
+      state[card.dataset.sceneId] = { extraOpen: Boolean(details && details.open) };
+    });
+    return state;
+  }
+
+  function restoreSceneUiState(state) {
+    if (!state) return;
+    document.querySelectorAll('#scenes [data-scene-id]').forEach((card) => {
+      const s = state[card.dataset.sceneId];
+      const details = card.querySelector('details.extra');
+      if (s && s.extraOpen && details) details.open = true;
+    });
+  }
+
+  function autosizeLineTextareas(root) {
+    (root || document).querySelectorAll('textarea[data-ltext]').forEach((el) => {
+      el.style.height = 'auto';
+      el.style.height = Math.max(44, el.scrollHeight + 2) + 'px';
+    });
+  }
+
+  function renderScenes(uiState) {
     const script = KDR.Store.activeScript();
-    if (!script) { $('scenes').innerHTML = ''; return; }
+    const scenesEl = $('scenes');
+    if (!script) { scenesEl.innerHTML = ''; return; }
+    const keep = uiState || captureSceneUiState();
+    const scrollY = window.scrollY;
     const stats = KDR.scriptStats(script);
     const locations = [...new Set((script.scenes || []).map((s) => String(s.location || '').trim()).filter(Boolean))];
-    $('scenes').innerHTML = '<datalist id="loc-list">' + locations.map((l) => '<option value="' + esc(l) + '"></option>').join('') + '</datalist>' +
+    scenesEl.innerHTML = '<datalist id="loc-list">' + locations.map((l) => '<option value="' + esc(l) + '"></option>').join('') + '</datalist>' +
       stats.timings.map(sceneHtml).join('');
+    restoreSceneUiState(keep);
+    autosizeLineTextareas(scenesEl);
+    window.scrollTo(0, scrollY);
     $('btn-add-scene').disabled = false;
   }
 
@@ -1142,13 +1173,20 @@
     const script = KDR.Store.activeScript();
     const sc = script && card && script.scenes.find((x) => x.id === card.dataset.sceneId);
     if (!sc) return;
+    const uiState = captureSceneUiState();
+    const sceneId = card.dataset.sceneId;
     if (btn.dataset.act === 'line-add') sc.lines = (sc.lines || []).concat([{ cid: '', text: '' }]);
     else sc.lines = (sc.lines || []).filter((_, k) => k !== Number(btn.dataset.lidx));
     KDR.Store.touchScene(sc);
     KDR.Store.touchScript(script);
     KDR.Store.update(() => {}, 'scene-edit');
-    renderScenes();
+    renderScenes(uiState);
     refreshDerived();
+    if (btn.dataset.act === 'line-add') {
+      const row = $('scenes').querySelector('[data-scene-id="' + sceneId + '"] .line-row:last-child');
+      const input = row && row.querySelector('[data-ltext]');
+      if (input) input.focus();
+    }
   }
 
   function lineChange(el, kind) {
@@ -1859,7 +1897,12 @@
 
     const scenesEl = $('scenes');
     scenesEl.addEventListener('input', (e) => {
-      if (e.target.dataset.ltext !== undefined) { lineChange(e.target, 'text'); return; }
+      if (e.target.dataset.ltext !== undefined) {
+        e.target.style.height = 'auto';
+        e.target.style.height = Math.max(44, e.target.scrollHeight + 2) + 'px';
+        lineChange(e.target, 'text');
+        return;
+      }
       const field = e.target.dataset.field;
       if (!field || field === 'shotType') return;
       const card = e.target.closest('[data-scene-id]');
